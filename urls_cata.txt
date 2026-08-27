@@ -1,0 +1,2 @@
+# Pages cataphilie a scraper (une URL par ligne)
+https://www.cataphilie.org/mapstore/moteur/store-mobile.html

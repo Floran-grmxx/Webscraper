@@ -1,0 +1,215 @@
+================================================================
+  WEBSCRAPER - LISTE DES COMMANDES
+================================================================
+
+Toujours Playwright (gère sites statiques ET dynamiques/JS).
+Nettoyage auto du HTML, filtrage des URLs inutiles, crawl parallèle.
+Toujours sortie fichier dans data/.
+
+AVANT TOUTE COMMANDE - Activer le venv une fois par session terminal :
+
+    cd /mnt/c/users/flora/documents/dev/scripts/webscraper
+    source /mnt/c/users/flora/documents/dev/scripts/venv/bin/activate
+
+    Note WSL : si le venv vient d'une autre machine / version de Python,
+    le recréer une fois ici : python3 -m venv --clear --copies ../venv
+    puis : source ../venv/bin/activate && pip install -r requirements.txt
+
+
+================================================================
+  1. SCRAPER UNE SEULE PAGE
+================================================================
+
+--- Basique : extrait texte propre, liens, tableaux, prix ---
+    python3 scraper.py https://example.com
+    → data/example.com_<date>.json
+
+--- En markdown (lisible par Claude) ---
+    python3 scraper.py https://example.com --output markdown
+
+--- Avec images (crée un dossier dédié) ---
+    python3 scraper.py https://blog.com/article --images --output markdown
+
+--- Extraction brute sans nettoyage (garde nav, footer, pubs) ---
+    python3 scraper.py https://example.com --raw --output markdown
+
+--- Extraire uniquement des éléments CSS précis ---
+    python3 scraper.py https://shop.com/produit --select "div.price" "h1.title" --output markdown
+
+
+================================================================
+  2. CRAWLER UN SITE ENTIER (suit les liens du même domaine)
+================================================================
+
+Le crawl filtre automatiquement les pages inutiles :
+login, CGU, admin, pagination, tags, authors, fichiers binaires...
+Respecte le robots.txt par défaut.
+
+--- Crawl basique (max 200 pages, 5 en parallèle, délai 1s) ---
+    python3 scraper.py https://monblog.com --crawl --output markdown
+
+--- Crawl rapide (10 workers, délai 0.5s) ---
+    python3 scraper.py https://monblog.com --crawl --workers 10 --delay 0.5 --output markdown
+
+--- Crawl lent et prudent (2 workers, délai 3s) ---
+    python3 scraper.py https://site-fragile.com --crawl --workers 2 --delay 3 --output markdown
+
+--- Crawl avec limite de pages ---
+    python3 scraper.py https://monblog.com --crawl --max-pages 50 --output markdown
+
+--- Crawl avec images (un dossier par page) ---
+    python3 scraper.py https://catalogue.com --crawl --images --output markdown
+
+--- LIMITE ATTEINTE ? Reprendre les pages restantes ---
+    python3 scraper.py --resume data/<domaine>_<date>.state.json
+
+--- Reprendre en augmentant la limite ---
+    python3 scraper.py --resume data/<domaine>_<date>.state.json --max-pages 500
+
+
+================================================================
+  3. FILTRAGE D'URLS (crawl)
+================================================================
+
+En plus du filtrage automatique des pages inutiles :
+
+--- Exclure des pages spécifiques (regex) ---
+    python3 scraper.py https://site.com --crawl --exclude "/blog/" "/archive/"
+    → ne crawle pas les URLs contenant /blog/ ou /archive/
+
+--- N'inclure que certaines pages (regex) ---
+    python3 scraper.py https://site.com --crawl --include "/docs/" "/guide/"
+    → ne crawle QUE les pages contenant /docs/ ou /guide/
+
+--- Ignorer le robots.txt ---
+    python3 scraper.py https://site.com --crawl --ignore-robots
+
+Pages filtrées automatiquement (pas besoin de --exclude) :
+  /login, /signup, /logout, /admin, /dashboard, /wp-admin
+  /cart, /checkout, /account, /profile, /settings
+  /terms, /privacy, /legal, /cgu, /cgv, /mentions-legales
+  /cookie, /gdpr, /consent
+  /tag/, /author/, /search, /feed, /rss
+  /api/, /graphql, /wp-json
+  .pdf, .zip, .mp4, .mp3, .exe, .css, .js...
+
+
+================================================================
+  4. SÉLECTEUR CSS (--select)
+================================================================
+
+Extraire uniquement des éléments précis d'une page (ou de toutes en crawl).
+
+--- Un seul sélecteur ---
+    python3 scraper.py https://shop.com --select "span.price"
+
+--- Plusieurs sélecteurs ---
+    python3 scraper.py https://shop.com --select "h1" "span.price" "div.description"
+
+--- Combiné avec crawl (extraction ciblée sur chaque page) ---
+    python3 scraper.py https://shop.com --crawl --select "h2.product-name" "span.price"
+
+Note : quand --select est utilisé, le script n'extrait PAS le contenu
+général (paragraphes, tableaux...), uniquement les éléments ciblés.
+
+
+================================================================
+  5. REPRENDRE UN CRAWL INTERROMPU (--resume)
+================================================================
+
+Le script sauvegarde l'état après CHAQUE page scrapée.
+
+--- Reprendre depuis le state.json ---
+    python3 scraper.py --resume data/<domaine>_<date>.state.json
+
+--- Reprendre depuis le dossier (mode --images) ---
+    python3 scraper.py --resume data/<domaine>_<date>/
+
+--- Reprendre depuis le fichier de sortie ---
+    python3 scraper.py --resume data/<domaine>_<date>.md
+
+--- Augmenter la limite en reprenant ---
+    python3 scraper.py --resume data/...state.json --max-pages 500
+
+Pas besoin de redonner l'URL, --crawl, --images, --output, --select,
+--exclude, --include : tout est lu depuis le state.json.
+
+
+================================================================
+  6. TOUTES LES OPTIONS DISPONIBLES
+================================================================
+
+  url                 URL de la page de départ (obligatoire sauf --resume)
+  --resume CHEMIN     Reprendre un crawl (state.json, dossier ou fichier)
+  --crawl             Crawler tout le site (même domaine)
+  --max-pages N       Max de pages en mode crawl (défaut : 200)
+  --workers N         Pages en parallèle (défaut : 5)
+  --delay N           Délai en secondes entre chaque batch (défaut : 1.0)
+  --images            Télécharger aussi les images
+  --output FORMAT     json (défaut) ou markdown
+  --out NOM           Nom du fichier de sortie (auto-généré sinon)
+  --select SEL...     Sélecteurs CSS pour extraction ciblée
+  --raw               Extraction brute, pas de nettoyage HTML
+  --exclude PAT...    Patterns regex d'URLs à exclure
+  --include PAT...    Patterns regex d'URLs à inclure (whitelist)
+  --ignore-robots     Ignorer le robots.txt du site
+
+
+================================================================
+  7. STRUCTURE DES SORTIES
+================================================================
+
+PAGE UNIQUE (sans --crawl)
+--------------------------
+    data/
+    └── example.com_20260524_143022.json       (ou .md)
+
+CRAWL sans images
+-----------------
+    data/
+    └── example.com/                            ← dossier du domaine
+        ├── 20260524_143022.md                  (ou .json)
+        └── 20260524_143022.state.json          (pour --resume)
+
+CRAWL avec images
+-----------------
+    data/
+    └── example.com/                            ← dossier du domaine
+        └── 20260524_143022/
+            ├── state.json
+            ├── page_001/
+            │   ├── page.md
+            │   └── images/
+            ├── page_002/
+            │   └── ...
+            └── report.json
+
+Plusieurs crawls du même domaine cohabitent dans le même dossier :
+    data/example.com/
+    ├── 20260524_143022.md       (1er crawl)
+    ├── 20260525_090000.md       (2e crawl)
+    └── 20260525_120000/         (crawl avec images)
+
+
+================================================================
+  8. RAPPORT DE FIN DE CRAWL
+================================================================
+
+À la fin d'un crawl :
+    Pages scrapées : X | Restantes en file : Y | COMPLET ou LIMITE ATTEINTE
+
+- COMPLET           = toutes les pages du site ont été scrapées
+- LIMITE ATTEINTE   = il reste des pages → lance --resume pour continuer
+
+
+================================================================
+  9. ASTUCES
+================================================================
+
+- Pour traitement Claude → toujours --output markdown
+- Crawl rapide gros site → --workers 10 --delay 0.5
+- Crawl prudent site fragile → --workers 2 --delay 3
+- Extraire que les prix d'un catalogue → --select "span.price" --crawl
+- Voir tout le HTML brut → --raw
+- Ouvrir le dossier data dans l'explorateur Windows (WSL) :
+    explorer.exe data
