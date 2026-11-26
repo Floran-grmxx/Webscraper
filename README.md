@@ -1,24 +1,24 @@
 # webscraper
 
-Web scraper flexible en Python qui extrait texte, liens et tableaux depuis une page unique ou un site entier.
+Flexible Python web scraper that extracts text, links and tables from a single page or an entire site.
 
-## Fonctionnalités
+## Features
 
-- Scraping page seule ou crawl complet (`--crawl`)
-- Rendu JavaScript via Playwright (sites dynamiques/React/Vue)
-- Fallback BeautifulSoup pour les sites statiques
-- Parallélisme configurable (`--workers`)
-- Respect du `robots.txt`
-- Nettoyage automatique du HTML (navigation, publicités, scripts)
-- Extraction de prix, liens internes/externes, tableaux
-- Reprise après interruption (`--resume`)
-- Export JSON et Markdown
+- Single-page scraping or full crawl (`--crawl`)
+- JavaScript rendering via Playwright (dynamic/React/Vue sites)
+- BeautifulSoup fallback for static sites
+- Configurable parallelism (`--workers`)
+- Respects `robots.txt`
+- Automatic HTML cleanup (navigation, ads, scripts)
+- Extraction of prices, internal/external links, tables
+- Resume after interruption (`--resume`)
+- JSON and Markdown export
 
 ## Stack
 
 - Python 3.11+
-- `requests` + `BeautifulSoup4` — scraping statique
-- `playwright` — rendu JavaScript
+- `requests` + `BeautifulSoup4` — static scraping
+- `playwright` — JavaScript rendering
 
 ## Installation
 
@@ -30,21 +30,21 @@ playwright install chromium
 ## Usage
 
 ```bash
-# Page seule
+# Single page
 python scraper.py https://example.com
 
-# Crawl complet (jusqu'à 200 pages par défaut)
+# Full crawl (up to 200 pages by default)
 python scraper.py https://example.com --crawl
 
 # Options
 python scraper.py <url> [--crawl] [--max-pages 500] [--delay 1.5] [--workers 10]
 
-# Reprendre un crawl interrompu
+# Resume an interrupted crawl
 python scraper.py --resume data/example.com/state.json
 ```
 
-Les résultats sont sauvegardés dans `data/<domaine>/`.
+Results are saved to `data/<domain>/`.
 
-## Licence
+## License
 
-MIT — voir [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).
