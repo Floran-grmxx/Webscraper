@@ -23,17 +23,40 @@ OUT = pathlib.Path("data/cataphilie")
 session = requests.Session()
 session.headers["User-Agent"] = "Mozilla/5.0"
 
+PASSWORD_PROMPT = "entrer le mot de passe"
+
+# Image URL -> local file name, so two different images with the same name never overwrite each other
+image_names = {}
+
 
 def fetch(url):
     """GET la page ; si elle demande un mot de passe, renvoie un POST authentifie."""
     r = session.get(url, timeout=30)
-    if "entrer le mot de passe" in r.text.lower():
+    if PASSWORD_PROMPT in r.text.lower():
         r = session.post(
             url,
             data={"password": PASSWORD, "Identification": "go"},
             timeout=30,
         )
+        # Still on the login form: wrong password, do not save the login page as content
+        if PASSWORD_PROMPT in r.text.lower():
+            raise PermissionError("mot de passe refuse (CATA_PASS incorrect ?)")
     return r
+
+
+def unique_image_name(full_url):
+    """Return a local file name for this image URL, unique across the whole run."""
+    if full_url in image_names:
+        return image_names[full_url]
+    name = os.path.basename(urlparse(full_url).path) or "img"
+    stem, suffix = os.path.splitext(name)
+    used = set(image_names.values())
+    counter = 1
+    while name in used:
+        name = f"{stem}_{counter}{suffix}"
+        counter += 1
+    image_names[full_url] = name
+    return name
 
 
 def grab_images(soup, base_url, folder):
@@ -43,9 +66,11 @@ def grab_images(soup, base_url, folder):
         if not src:
             continue
         full = urljoin(base_url, src)
-        name = os.path.basename(urlparse(full).path) or "img"
+        name = unique_image_name(full)
         try:
-            folder.joinpath(name).write_bytes(session.get(full, timeout=30).content)
+            response = session.get(full, timeout=30)
+            response.raise_for_status()
+            folder.joinpath(name).write_bytes(response.content)
             img["src"] = f"images/{name}"
         except Exception as exc:
             print(f"   image KO {full}: {exc}")
@@ -61,7 +86,14 @@ def main():
         sys.exit("urls_cata.txt est vide.")
     for url in urls:
         print(f"-> {url}")
-        r = fetch(url)
+        try:
+            r = fetch(url)
+        except PermissionError as exc:
+            sys.exit(f"   {exc}")
+        except requests.RequestException as exc:
+            # Network down or timeout on one page: report it and go on with the others
+            print(f"   reseau KO, ignore : {exc}")
+            continue
         if r.status_code != 200:
             print(f"   HTTP {r.status_code}, ignore")
             continue

@@ -177,6 +177,11 @@ def load_robots_txt(base_url: str):
     rp.set_url(robots_url)
     try:
         rp.read()
+        # A 401/403 on robots.txt means "disallow everything" (RobotFileParser sets disallow_all)
+        if rp.disallow_all:
+            print("  robots.txt protégé (401/403) : crawl interdit. Utilise --ignore-robots "
+                  "si tu as l'autorisation.", file=sys.stderr)
+            return rp
         disallowed = sum(1 for _ in (rp.default_entry.rulelines if rp.default_entry else []))
         print(f"  robots.txt chargé ({disallowed} règles).", file=sys.stderr)
         if disallowed == 0 and not rp.entries:
@@ -376,6 +381,15 @@ def scrape_page(url: str, html: str, css_selectors=None, clean=True) -> dict:
 
 # --- Crawl async (parallèle) ---
 
+class PermanentPageError(RuntimeError):
+    """The page answered but will never be usable (404, 410, empty page): not worth retrying."""
+
+
+def is_retryable_status(status: int) -> bool:
+    # 429 (rate limit) and 5xx are temporary; other 4xx are final
+    return status == 429 or status >= 500
+
+
 async def crawl_async(start_url, max_pages, workers=5, delay=1.0,
                       url_filter_fn=None,
                       initial_visited=None, initial_queue=None, initial_pages=None,
@@ -383,6 +397,7 @@ async def crawl_async(start_url, max_pages, workers=5, delay=1.0,
                       css_selectors=None, clean=True):
     try:
         from playwright.async_api import async_playwright
+        from playwright.async_api import TimeoutError as PlaywrightTimeout
     except ImportError:
         print("Erreur : Playwright n'est pas installé.", file=sys.stderr)
         sys.exit(1)
@@ -391,6 +406,9 @@ async def crawl_async(start_url, max_pages, workers=5, delay=1.0,
     visited = set(initial_visited) if initial_visited is not None else {start_url}
     queue = deque(initial_queue) if initial_queue is not None else deque([start_url])
     pages = list(initial_pages) if initial_pages is not None else []
+    # Pages lost to a network error, a timeout or a 5xx: kept in the saved queue so --resume retries them
+    # (otherwise a connection drop silently drained the whole queue)
+    failed = []
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
@@ -401,11 +419,23 @@ async def crawl_async(start_url, max_pages, workers=5, delay=1.0,
             async with sem:
                 page = await context.new_page()
                 try:
+                    response = None
                     try:
-                        await page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                    except Exception:
+                        response = await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                    except PlaywrightTimeout:
+                        # Only a timeout keeps the partially loaded content; network errors propagate
                         print(f"    (timeout {url}, récup contenu chargé)", file=sys.stderr)
-                    return await page.content()
+                    if response is not None and response.status >= 400:
+                        if is_retryable_status(response.status):
+                            raise RuntimeError(f"HTTP {response.status}")
+                        raise PermanentPageError(f"HTTP {response.status}")
+                    html = await page.content()
+                    body_text = await page.evaluate(
+                        "() => document.body ? document.body.innerText.trim() : ''"
+                    )
+                    if not body_text:
+                        raise PermanentPageError("page vide")
+                    return html
                 finally:
                     await page.close()
 
@@ -419,8 +449,10 @@ async def crawl_async(start_url, max_pages, workers=5, delay=1.0,
             for url, result in zip(batch_urls, results):
                 if isinstance(result, Exception):
                     print(f"    ! Erreur {url}: {result}", file=sys.stderr)
+                    if not isinstance(result, PermanentPageError):
+                        failed.append(url)
                     if state_saver:
-                        state_saver(visited, queue, pages)
+                        state_saver(visited, list(queue) + failed, pages)
                     continue
 
                 page_data = scrape_page(url, result, css_selectors=css_selectors, clean=clean)
@@ -443,14 +475,17 @@ async def crawl_async(start_url, max_pages, workers=5, delay=1.0,
                     on_page(len(pages), page_data)
 
                 if state_saver:
-                    state_saver(visited, queue, pages)
+                    state_saver(visited, list(queue) + failed, pages)
 
             if delay > 0 and queue:
                 await asyncio.sleep(delay)
 
         await browser.close()
 
-    return pages, len(queue)
+    if failed:
+        print(f"  {len(failed)} page(s) en échec réseau gardées dans la file : relance avec --resume.",
+              file=sys.stderr)
+    return pages, len(queue) + len(failed)
 
 
 # --- Formatage sortie ---
@@ -661,7 +696,20 @@ def save_state(state_path: Path, base: dict, visited, queue, pages_data):
         "pages": pages_data,
     }
     state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Atomic write: an interrupted save never leaves a truncated state.json
+    temporary_path = state_path.with_name(state_path.name + ".tmp")
+    temporary_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    # On Windows the replace fails while another program (antivirus, editor, OneDrive) holds the file:
+    # retry a few times, then keep crawling (the next page saves again) instead of losing the whole run
+    for attempt in range(5):
+        try:
+            os.replace(temporary_path, state_path)
+            return
+        except PermissionError as error:
+            if attempt == 4:
+                print(f"    ! Sauvegarde de l'état impossible pour l'instant ({error})", file=sys.stderr)
+                return
+            time.sleep(0.2)
 
 
 # --- Main ---
@@ -695,6 +743,13 @@ def main():
     parser.add_argument("--ignore-robots", action="store_true",
                         help="Ignorer le robots.txt du site")
     args = parser.parse_args()
+    # workers=0 made the crawl loop spin forever (empty batches)
+    if args.workers < 1:
+        parser.error("--workers doit être >= 1")
+    if args.max_pages < 1:
+        parser.error("--max-pages doit être >= 1")
+    if args.delay < 0:
+        parser.error("--delay doit être >= 0")
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
